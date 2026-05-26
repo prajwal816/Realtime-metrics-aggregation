@@ -1,0 +1,116 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Telemetry Dashboard</title>
+    <script src="https://cdn.jsdelivr.net/npm/chart.js"></script>
+    <style>
+        body { font-family: 'Inter', sans-serif; background: #0f172a; color: #f8fafc; margin: 0; padding: 20px; }
+        .grid { display: grid; grid-template-columns: 2fr 1fr; gap: 20px; }
+        .card { background: #1e293b; padding: 20px; border-radius: 8px; box-shadow: 0 4px 6px -1px rgba(0, 0, 0, 0.1); }
+        h2 { margin-top: 0; font-size: 1.2rem; color: #94a3b8; }
+        .alerts { max-height: 400px; overflow-y: auto; }
+        .alert { padding: 10px; margin-bottom: 10px; border-radius: 4px; border-left: 4px solid #ef4444; background: #334155; }
+        .alert.warning { border-left-color: #f59e0b; }
+        .metrics-grid { display: grid; grid-template-columns: repeat(4, 1fr); gap: 10px; margin-bottom: 20px;}
+        .metric-box { background: #334155; padding: 15px; border-radius: 6px; text-align: center; }
+        .metric-value { font-size: 1.5rem; font-weight: bold; margin-top: 5px; }
+    </style>
+</head>
+<body>
+    <h1>Real-Time Telemetry Dashboard</h1>
+    
+    <div class="metrics-grid">
+        <div class="metric-box">
+            <div>Nodes Active</div>
+            <div id="nodes-active" class="metric-value">0</div>
+        </div>
+        <div class="metric-box">
+            <div>Avg CPU</div>
+            <div id="avg-cpu" class="metric-value">0%</div>
+        </div>
+        <div class="metric-box">
+            <div>Avg Mem</div>
+            <div id="avg-mem" class="metric-value">0%</div>
+        </div>
+        <div class="metric-box">
+            <div>Global RPS</div>
+            <div id="global-rps" class="metric-value">0</div>
+        </div>
+    </div>
+
+    <div class="grid">
+        <div class="card">
+            <h2>CPU & Memory Usage (Aggregated)</h2>
+            <canvas id="resourceChart"></canvas>
+        </div>
+        <div class="card alerts" id="alerts-container">
+            <h2>Recent Alerts</h2>
+            <!-- Alerts go here -->
+        </div>
+    </div>
+
+    <script>
+        const ctx = document.getElementById('resourceChart').getContext('2d');
+        const resourceChart = new Chart(ctx, {
+            type: 'line',
+            data: {
+                labels: [],
+                datasets: [
+                    { label: 'Avg CPU (%)', borderColor: '#3b82f6', data: [] },
+                    { label: 'Avg Mem (%)', borderColor: '#10b981', data: [] }
+                ]
+            },
+            options: { responsive: true, animation: false, scales: { y: { beginAtZero: true, max: 100 } } }
+        });
+
+        const maxPoints = 30;
+        const activeNodes = new Set();
+        
+        function updateMetrics(data) {
+            activeNodes.add(data.node_id);
+            document.getElementById('nodes-active').innerText = activeNodes.size;
+            document.getElementById('avg-cpu').innerText = data.avg_cpu.toFixed(1) + '%';
+            document.getElementById('avg-mem').innerText = data.avg_memory.toFixed(1) + '%';
+            document.getElementById('global-rps').innerText = data.total_throughput.toFixed(0);
+            
+            const time = new Date(data.window_end).toLocaleTimeString();
+            
+            resourceChart.data.labels.push(time);
+            resourceChart.data.datasets[0].data.push(data.avg_cpu);
+            resourceChart.data.datasets[1].data.push(data.avg_memory);
+            
+            if (resourceChart.data.labels.length > maxPoints) {
+                resourceChart.data.labels.shift();
+                resourceChart.data.datasets[0].data.shift();
+                resourceChart.data.datasets[1].data.shift();
+            }
+            resourceChart.update();
+        }
+
+        function addAlert(data) {
+            const container = document.getElementById('alerts-container');
+            const el = document.createElement('div');
+            el.className = `alert ${data.severity.toLowerCase()}`;
+            el.innerHTML = `<strong>${data.node_id}</strong>: ${data.message} <br><small>${new Date(data.timestamp).toLocaleTimeString()}</small>`;
+            container.insertBefore(el, container.children[1]); // insert after h2
+            if (container.children.length > 20) {
+                container.removeChild(container.lastChild);
+            }
+        }
+
+        const wsUrl = `ws://${window.location.host}/ws/dashboard`;
+        const ws = new WebSocket(wsUrl);
+        
+        ws.onmessage = (event) => {
+            const payload = JSON.parse(event.data);
+            if (payload.type === 'aggregation') {
+                updateMetrics(payload.data);
+            } else if (payload.type === 'alert') {
+                addAlert(payload.data);
+            }
+        };
+    </script>
+</body>
+</html>
